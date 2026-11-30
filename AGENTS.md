@@ -20,6 +20,11 @@ This repository is a Go CLI for managing upti.my workspaces.
 - `reports` use a separate domain (default `https://reports.upti.my`), overridable via `--reports-api-url` or `UPTIMYCTL_REPORTS_API_URL`
 - check history (`analytics results`, `summary`, `export`, `heartbeats export`) uses a separate domain (default `https://analytics.upti.my`), overridable via `--analytics-api-url` or `UPTIMYCTL_ANALYTICS_API_URL`
 
+## Secrets
+
+- Credentials in checks are workspace secrets: `{{secret.NAME}}` in headers, URLs, bodies or browser env values, never the literal value in `uptimy.yaml`.
+- Create one with `printf %s "$VALUE" | uptimyctl secrets set NAME` (stdin, so it stays out of shell history); nothing reads a value back.
+
 ## Machine-Friendly Usage
 
 - Prefer `-o json` for automation and AI agents.

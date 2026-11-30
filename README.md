@@ -268,6 +268,32 @@ uptimyctl tags list                                      # the workspace's tags 
 
 Tags filter the lists in the app and workflow Filter nodes. `healthchecks tag` and `heartbeats tag` replace a monitor's tags, agent-managed monitors included.
 
+### Secrets
+
+Passwords and tokens checks use as `{{secret.NAME}}`: in HTTP, GraphQL and MCP URLs, headers and bodies, and in browser check environment variables. Values are stored encrypted, masked as `***` in results and never shown again.
+
+```bash
+uptimyctl secrets list                                   # names, where they may be sent, the checks that use them
+uptimyctl secrets set API_TOKEN                          # asks for the value without echo
+printf %s "$TOKEN" | uptimyctl secrets set API_TOKEN \
+  --allowed-host api.example.com                         # or from stdin, sent only to that host
+uptimyctl secrets set API_TOKEN --keep-value --any-host  # change the hosts, keep the value
+uptimyctl secrets delete API_TOKEN                       # refused while a check uses it
+```
+
+In `uptimy.yaml`, reference a secret where the value goes; `export` writes references, never values, so the file is safe to commit:
+
+```yaml
+monitors:
+  - name: Account API
+    target: https://api.example.com/me
+    config:
+      headers:
+        Authorization: "Bearer {{secret.API_TOKEN}}"
+```
+
+`plan` and `apply` stop when the file uses a secret the workspace doesn't have, with the `secrets set` command that creates it.
+
 ### Dependencies
 
 Follow the third-party services Uptimy measures (GitHub, Cloudflare, Stripe, ...). When a followed service goes down, your workspace gets its own incident and your alert workflows run.
