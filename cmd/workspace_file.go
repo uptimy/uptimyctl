@@ -71,6 +71,9 @@ func loadPlan(cmd *cobra.Command) (*workspace.File, *workspace.State, *workspace
 	if err != nil {
 		exitErr(err)
 	}
+	if err := checkSecretReferences(f); err != nil {
+		exitErr(fmt.Errorf("%s can't be applied:\n%w", path, err))
+	}
 	st, err := workspace.Fetch(newServices())
 	if err != nil {
 		exitErr(err)
