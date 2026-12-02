@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 
@@ -23,18 +24,17 @@ alert workflows run, without adding monitors.
 A service has several probes (e.g. GitHub's website, API and git operations).
 Follow all of them, or only the ones you use with --probe.
 
-The catalog is public; following uses the workflows service (default
+The catalog is public; following, and uptime (from the services' incidents), use the workflows service (default
 https://workflows.upti.my, see --incidents-api-url).`,
 }
 
 // publicService is a catalog entry from the API's /v1/public/services.
 type publicService struct {
-	Slug        string  `json:"slug"`
-	Name        string  `json:"name"`
-	WorkspaceID int     `json:"workspaceId"`
-	Status      string  `json:"status"`
-	ProbeCount  int     `json:"probeCount"`
-	Uptime30    float64 `json:"uptime30"`
+	Slug        string `json:"slug"`
+	Name        string `json:"name"`
+	WorkspaceID int    `json:"workspaceId"`
+	Status      string `json:"status"`
+	ProbeCount  int    `json:"probeCount"`
 }
 
 // publicProbe is one probe of a service, from /v1/public/services/:slug.
@@ -44,9 +44,81 @@ type publicProbe struct {
 	Meaning         string `json:"meaning"`
 	ApplicationUUID string `json:"applicationUuid"`
 	Status          string `json:"status"`
-	Uptime          struct {
-		D7 *float64 `json:"d7"`
-	} `json:"uptime"`
+}
+
+type uptimeWindows struct {
+	D1  float64 `json:"d1"`
+	D7  float64 `json:"d7"`
+	D30 float64 `json:"d30"`
+}
+
+// serviceAvailability is a service's uptime from its incidents, from the
+// workflows service's /v1/public/workspaces/availability.
+type serviceAvailability struct {
+	WorkspaceID int           `json:"workspaceId"`
+	Uptime      uptimeWindows `json:"uptime"`
+	// Probes with an incident in the last 30 days; the others were up throughout.
+	Sources []struct {
+		SourceUUID string        `json:"sourceUuid"`
+		Uptime     uptimeWindows `json:"uptime"`
+	} `json:"sources"`
+}
+
+// availabilityByWorkspace is keyed by the services' workspace ids; nil when it couldn't be loaded.
+type availabilityByWorkspace map[int]serviceAvailability
+
+// service returns a service's uptime, nil when unknown.
+func (a availabilityByWorkspace) service(workspaceID int) *uptimeWindows {
+	s, ok := a[workspaceID]
+	if !ok {
+		return nil
+	}
+	return &s.Uptime
+}
+
+// probe returns a probe's uptime, nil when unknown.
+func (a availabilityByWorkspace) probe(workspaceID int, applicationUUID string) *uptimeWindows {
+	s, ok := a[workspaceID]
+	if !ok {
+		return nil
+	}
+	for _, src := range s.Sources {
+		if src.SourceUUID == applicationUUID {
+			return &src.Uptime
+		}
+	}
+	return &uptimeWindows{D1: 100, D7: 100, D30: 100}
+}
+
+// fetchAvailability warns and returns nil on failure: statuses are still worth showing.
+func fetchAvailability(c *client.Client) availabilityByWorkspace {
+	raw, err := c.Get("/v1/public/workspaces/availability", nil)
+	var data json.RawMessage
+	if err == nil {
+		data, err = client.ParseDataField(raw)
+	}
+	var body struct {
+		Workspaces []serviceAvailability `json:"workspaces"`
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &body)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: uptime unavailable: %v\n", err)
+		return nil
+	}
+	out := availabilityByWorkspace{}
+	for _, w := range body.Workspaces {
+		out[w.WorkspaceID] = w
+	}
+	return out
+}
+
+func uptimeLabel(v *float64) string {
+	if v == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.2f%%", *v)
 }
 
 type sourceFollow struct {
@@ -168,21 +240,29 @@ var dependenciesCatalogCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		follows := fetchFollows(newIncidentsClient())
 		catalog := fetchCatalog(newClient())
+		availability := fetchAvailability(newIncidentsClient())
+		uptime30 := func(s publicService) *float64 {
+			if u := availability.service(s.WorkspaceID); u != nil {
+				return &u.D30
+			}
+			return nil
+		}
 		if output.IsJSON() {
 			type row struct {
 				publicService
-				FollowedProbes int `json:"followedProbes"`
+				Uptime30       *float64 `json:"uptime30"`
+				FollowedProbes int      `json:"followedProbes"`
 			}
 			rows := make([]row, 0, len(catalog))
 			for _, s := range catalog {
-				rows = append(rows, row{s, len(follows[s.WorkspaceID])})
+				rows = append(rows, row{s, uptime30(s), len(follows[s.WorkspaceID])})
 			}
 			output.PrintJSON(rows)
 			return
 		}
 		table := make([][]string, 0, len(catalog))
 		for _, s := range catalog {
-			table = append(table, []string{s.Slug, s.Name, s.Status, fmt.Sprintf("%.2f%%", s.Uptime30), followingLabel(len(follows[s.WorkspaceID]), s.ProbeCount)})
+			table = append(table, []string{s.Slug, s.Name, s.Status, uptimeLabel(uptime30(s)), followingLabel(len(follows[s.WorkspaceID]), s.ProbeCount)})
 		}
 		output.PrintTable([]string{"Slug", "Service", "Status", "Uptime 30d", "Following"}, table)
 	},
@@ -195,17 +275,19 @@ var dependenciesGetCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		service, probes := fetchService(newClient(), args[0])
 		followed := fetchFollows(newIncidentsClient())[service.WorkspaceID]
+		availability := fetchAvailability(newIncidentsClient())
 		if output.IsJSON() {
 			type probe struct {
 				publicProbe
-				Followed bool `json:"followed"`
+				Uptime   *uptimeWindows `json:"uptime"`
+				Followed bool           `json:"followed"`
 			}
 			out := struct {
 				publicService
 				Probes []probe `json:"probes"`
 			}{publicService: service}
 			for _, p := range probes {
-				out.Probes = append(out.Probes, probe{p, followed[p.ApplicationUUID]})
+				out.Probes = append(out.Probes, probe{p, availability.probe(service.WorkspaceID, p.ApplicationUUID), followed[p.ApplicationUUID]})
 			}
 			output.PrintJSON(out)
 			return
@@ -213,15 +295,15 @@ var dependenciesGetCmd = &cobra.Command{
 		fmt.Printf("%s (%s): %s\n\n", service.Name, service.Slug, service.Status)
 		table := make([][]string, 0, len(probes))
 		for _, p := range probes {
-			uptime := "-"
-			if p.Uptime.D7 != nil {
-				uptime = fmt.Sprintf("%.2f%%", *p.Uptime.D7)
+			var d7 *float64
+			if u := availability.probe(service.WorkspaceID, p.ApplicationUUID); u != nil {
+				d7 = &u.D7
 			}
 			follows := "no"
 			if followed[p.ApplicationUUID] {
 				follows = "yes"
 			}
-			table = append(table, []string{p.Key, p.Label, p.Status, uptime, follows})
+			table = append(table, []string{p.Key, p.Label, p.Status, uptimeLabel(d7), follows})
 		}
 		output.PrintTable([]string{"Probe", "Label", "Status", "Uptime 7d", "Followed"}, table)
 	},
