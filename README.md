@@ -231,6 +231,18 @@ uptimyctl deploy list --monitor "Checkout API"
 
 `--version` defaults to the current git commit and `--author` to `$UPTIMY_DEPLOY_AUTHOR`, then the commit author. `--monitors` takes `tag:<name>`, monitor or cron monitor names and uuids; without it the deploy covers every monitor in the workspace. A failed deploy opens an incident for its service, with `--reason` as its error, so whoever shipped it hears about it; retries repeat on that incident and the next successful deploy of the service resolves it. It isn't counted as downtime, and monitors' incidents are never linked to a failed deploy.
 
+### Verify
+
+Check that a deploy works before you call it done: `verify` runs the monitors' checks now, from every region they run in, and waits for the results. It exits 1 if any region fails or doesn't report in time, so a pipeline can stop or roll back.
+
+```bash
+uptimyctl deploy start --service checkout-api --monitors tag:checkout --status succeeded
+uptimyctl verify --monitors tag:checkout                 # waits up to 5m (--within)
+uptimyctl verify --monitors "Checkout API" -o json       # passed, and each region's result
+```
+
+`--monitors` takes `tag:<name>`, monitor names and uuids. Cron monitors can't be run on demand and monitors an Uptimy Agent runs can't be triggered from Cloud, so both are skipped with a note. A failed check has already been rechecked by the checker, as on a scheduled run.
+
 ### Maintenances
 
 ```bash
