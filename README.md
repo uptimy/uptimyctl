@@ -187,8 +187,11 @@ uptimyctl analytics series <healthcheck-uuid> --from 90d --step 1d --tz Europe/B
 ```bash
 uptimyctl incidents list
 uptimyctl incidents list --status Resolved --severity critical
-uptimyctl incidents get <uuid>
+uptimyctl incidents get <uuid>                   # includes who the on-call escalation paged
 uptimyctl incidents stats
+
+# "I'm on it": acknowledge as yourself, which stops the on-call escalation
+uptimyctl incidents ack <uuid>
 
 # Create an incident and publish it to a status page in one call
 uptimyctl incidents create --title "API Down" --severity critical \
@@ -213,6 +216,15 @@ uptimyctl incidents post-mortem <uuid> -f post-mortem.md
 ```
 
 Incident statuses: `Created`, `Acknowledged`, `Investigating`, `Identified`, `Monitoring`, `Resolved`. An incident is visible on a status page once published to it; individual updates appear publicly only when posted with `--public=true` (the default).
+
+### On-call
+
+```bash
+uptimyctl on-call             # who's on call now in each schedule, until when, and who's next
+uptimyctl on-call -o json     # the next 7 days of shifts, with emails
+```
+
+Schedules are set up in the Uptimy app.
 
 ### Deploys
 

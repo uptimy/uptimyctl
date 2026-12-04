@@ -194,6 +194,8 @@ Notes:
 - `incidents publish|unpublish` add/remove status pages without touching other fields; `--status-page` on `update` replaces the whole set.
 - Public visibility is per status page (publish) and per update (`--public`, default true). Private updates (`--public=false`) are for internal notes.
 - Only manually created incidents can be resolved via the CLI; automatic (monitoring-created) incidents resolve themselves.
+- Who to ping: `uptimyctl on-call -o json` lists who is on call now in each schedule and who's next. `incidents get <uuid> -o json` lists who the escalation paged as `pages`.
+- `incidents ack <uuid>` acknowledges as the person the key belongs to and stops the escalation; ask the user before you do it, since it says they're on it.
 - Maintenance lifecycle: `maintenances create` (Scheduled) -> `start` (In Progress) -> `resolve` (Completed) or `cancel` (Cancelled).
 
 Commands that take complex payloads (`healthchecks upsert|bulk`, `status-pages create|update`, `status-pages groups create|update`) read a JSON spec with `-f <file>` or `-f -` for stdin; run them with `--help` to see the spec format.
