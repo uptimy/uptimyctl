@@ -145,7 +145,7 @@ var incidentsListCmd = &cobra.Command{
 
 var incidentsGetCmd = &cobra.Command{
 	Use:   "get <uuid>",
-	Short: "Get incident details (includes updates, status history, and status pages)",
+	Short: "Get incident details (includes updates, status history, status pages and who was paged)",
 	Args:  cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		c := newIncidentsClient()
@@ -254,6 +254,57 @@ without replacing the set.`,
 
 		putIncident(c, args[0], body)
 	},
+}
+
+var incidentsAckCmd = &cobra.Command{
+	Use:   "ack <uuid>",
+	Short: "Acknowledge an incident: \"I'm on it\"",
+	Long: `Acknowledge an incident as the person this API key belongs to. This
+moves it from Created to Acknowledged, which stops the on-call escalation
+from paging the next person. No update text is posted.
+
+If someone already took it, nothing changes and the answer says who.`,
+	Args: cobra.ExactArgs(1),
+	Run: func(cmd *cobra.Command, args []string) {
+		c := newIncidentsClient()
+		raw, err := c.Post("/v1/api/incidents/"+args[0]+"/acknowledge", nil)
+		if err != nil {
+			exitErr(err)
+		}
+		data, err := client.ParseDataField(raw)
+		if err != nil {
+			exitErr(err)
+		}
+		if output.IsJSON() {
+			output.PrintRawJSON(data)
+			return
+		}
+		var ack acknowledgement
+		if err := json.Unmarshal(data, &ack); err != nil {
+			exitErr(err)
+		}
+		fmt.Println(ack.message())
+	},
+}
+
+type acknowledgement struct {
+	Acknowledged   bool    `json:"acknowledged"`
+	AcknowledgedAs string  `json:"acknowledgedAs"`
+	AcknowledgedBy *string `json:"acknowledgedBy"`
+	Status         string  `json:"status"`
+}
+
+func (a acknowledgement) message() string {
+	switch {
+	case a.Acknowledged:
+		return "Acknowledged as " + a.AcknowledgedAs + "; escalation stops."
+	case a.Status == "Resolved":
+		return "Already resolved; nothing changed."
+	case a.AcknowledgedBy != nil:
+		return "Already acknowledged by " + *a.AcknowledgedBy + "; nothing changed."
+	default:
+		return "Already " + a.Status + "; nothing changed."
+	}
 }
 
 var incidentsResolveCmd = &cobra.Command{
@@ -561,6 +612,7 @@ func init() {
 	incidentsCmd.AddCommand(incidentsStatsCmd)
 	incidentsCmd.AddCommand(incidentsCreateCmd)
 	incidentsCmd.AddCommand(incidentsUpdateCmd)
+	incidentsCmd.AddCommand(incidentsAckCmd)
 	incidentsCmd.AddCommand(incidentsResolveCmd)
 	incidentsCmd.AddCommand(incidentsAddUpdateCmd)
 	incidentsCmd.AddCommand(incidentsUpdatesCmd)
