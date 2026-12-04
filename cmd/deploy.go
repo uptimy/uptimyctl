@@ -259,6 +259,21 @@ type deployMonitor struct {
 	UUID   string
 	Name   string
 	TagIDs []int
+	// Check is set for website/API monitors: what 'verify' runs.
+	Check *checkTarget
+}
+
+// checkTarget is a website/API monitor's healthcheck, as 'verify' runs it.
+type checkTarget struct {
+	HealthcheckUUID string
+	Regions         []checkRegion
+	// InAgent: an Uptimy Agent runs it, so it can't be triggered from Cloud.
+	InAgent bool
+}
+
+type checkRegion struct {
+	UUID string `json:"uuid"`
+	Name string `json:"name"`
 }
 
 // resolveDeployMonitors turns tag:<name|id>, monitor names and uuids into the
@@ -346,7 +361,10 @@ func fetchDeployMonitors() ([]deployMonitor, error) {
 		return nil, err
 	}
 	var checks []struct {
-		ApplicationUUID string `json:"applicationUuid"`
+		UUID            string        `json:"uuid"`
+		ManagedBy       *string       `json:"managedByLocationUuid"`
+		Schedulers      []checkRegion `json:"schedulers"`
+		ApplicationUUID string        `json:"applicationUuid"`
 		Application     struct {
 			UUID string `json:"uuid"`
 			Name string `json:"name"`
@@ -364,7 +382,9 @@ func fetchDeployMonitors() ([]deployMonitor, error) {
 		if uuid == "" {
 			uuid = c.ApplicationUUID
 		}
-		m := deployMonitor{UUID: uuid, Name: c.Application.Name}
+		m := deployMonitor{UUID: uuid, Name: c.Application.Name, Check: &checkTarget{
+			HealthcheckUUID: c.UUID, Regions: c.Schedulers, InAgent: c.ManagedBy != nil && *c.ManagedBy != "",
+		}}
 		for _, t := range c.Tags {
 			m.TagIDs = append(m.TagIDs, t.ID)
 		}

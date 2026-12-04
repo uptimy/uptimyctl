@@ -149,6 +149,16 @@ uptimyctl deploy start --service <service> --author <your agent name> --url <PR 
 - A failed deploy opens an incident for the service (source `deploy.failed`) with the reason; the next successful deploy resolves it. When you're handed one, read the reason and the linked deploy, fix it, and ship again.
 - `incidents get <uuid> -o json` returns the linked deploy as `deploy`.
 
+Then verify the deploy before you report it done:
+
+```bash
+uptimyctl verify --monitors tag:<tag> -o json
+```
+
+- It runs the monitors' checks now from every region and waits (up to `--within`, default 5m). Exit 0 = every region passed; exit 1 = a region failed or didn't report.
+- On failure read each region's `error` and `statusCode`, fix or roll back, deploy again and verify again.
+- Cron monitors and Agent-run monitors are listed under `skipped`; they aren't checked.
+
 ## Communicating Incidents
 
 A typical agent flow when something breaks:
