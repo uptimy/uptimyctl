@@ -289,6 +289,14 @@ Durations accept `90s`, `5m`, `1h`, `24h` or plain seconds. New heartbeats defau
 0 3 * * *  /usr/local/bin/backup.sh && curl -fsS https://ping.upti.my/<id>
 ```
 
+Or let uptimyctl run the job and check in with its exit code (`?exit_code=N`). Create the heartbeat with `--check-exit-code` so a non-zero code fails the run (a rule on its step; plain check-ins without an exit code fail too). The output stays on your terminal and uptimyctl exits with the job's code. A ping URL needs no API key; `--step` completes one step of a heartbeat with steps, e.g. each stage of an agent pipeline.
+
+```bash
+uptimyctl heartbeats create --name "Backup" --interval 24h --check-exit-code
+uptimyctl heartbeats run https://ping.upti.my/<id> -- /usr/local/bin/backup.sh
+uptimyctl heartbeats run "$PING_URL" --step code -- claude -p "Fix issue 42"
+```
+
 ### Tags
 
 ```bash
