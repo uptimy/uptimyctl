@@ -237,6 +237,8 @@ func MakePlan(f *File, st *State, opt Options) (*Plan, error) {
 			}
 			p.Changes = append(p.Changes, Change{Action: "add", Kind: "alert", Name: a.Name, Details: d, step: 2,
 				run: func(s Services, st *State) error { return createAlert(s, st, a) }})
+		case w.Fix != nil:
+			fail("alert", a.Name, errors.New("a fix workflow has this name; rename the alert"))
 		case w.Alert == nil:
 			fail("alert", a.Name, errors.New("a workflow with this name was made in the workflow editor; rename the alert, or change the workflow there"))
 		default:
@@ -247,9 +249,16 @@ func MakePlan(f *File, st *State, opt Options) (*Plan, error) {
 			}
 		}
 	}
+	fixInFile := map[string]bool{}
+	for _, x := range f.Fixes {
+		fixInFile[strings.ToLower(x.Name)] = true
+	}
 	for _, w := range st.Workflows {
+		if w.Fix != nil {
+			continue
+		}
 		if w.Alert == nil {
-			if !inFile[strings.ToLower(w.Name)] {
+			if !inFile[strings.ToLower(w.Name)] && !fixInFile[strings.ToLower(w.Name)] {
 				p.EditorWorkflows = append(p.EditorWorkflows, w.Name)
 			}
 			continue
@@ -264,6 +273,67 @@ func MakePlan(f *File, st *State, opt Options) (*Plan, error) {
 		uuid := w.UUID
 		remove("alert", w.Name, func(s Services, _ *State) error {
 			_, err := s.Workflows.Delete("/v1/api/alerts/" + url.PathEscape(uuid))
+			return err
+		})
+	}
+
+	// Fix workflows. A file without a fixes section (exported before they
+	// were in it) leaves them alone.
+	for _, x := range f.Fixes {
+		if x.Agent.GitHub != "" {
+			if _, err := pickGitHub(st, x.Agent.GitHub); err != nil {
+				fail("fix", x.Name, err)
+				continue
+			}
+		}
+		if x.Page.OnCall != "" {
+			if _, err := pickSchedule(st, x.Page.OnCall); err != nil {
+				fail("fix", x.Name, err)
+				continue
+			}
+		}
+		var missing []string
+		for _, name := range x.Monitors {
+			if _, _, ok := st.subject(name); !ok && !fileHasSubject(f, name) && !isUUID(name) {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			fail("fix", x.Name, fmt.Errorf("no monitor or heartbeat named %s", strings.Join(missing, ", ")))
+			continue
+		}
+		w := findWorkflow(st, x.Name)
+		switch {
+		case w == nil:
+			d := []string{describeAgent(x.Agent), describePage(x.Page)}
+			p.Changes = append(p.Changes, Change{Action: "add", Kind: "fix", Name: x.Name, Details: d, step: 2,
+				run: func(s Services, st *State) error { return createFix(s, st, x) }})
+		case w.Alert != nil:
+			fail("fix", x.Name, errors.New("an alert has this name; rename the fix"))
+		case w.Fix == nil:
+			fail("fix", x.Name, errors.New("a workflow with this name was made in the workflow editor; rename the fix, or change the workflow there"))
+		default:
+			if d := fixChanges(x, *w, st); len(d) > 0 {
+				l := *w
+				p.Changes = append(p.Changes, Change{Action: "change", Kind: "fix", Name: x.Name, Details: d, step: 2,
+					run: func(s Services, st *State) error { return updateFix(s, st, x, l) }})
+			}
+		}
+	}
+	for _, w := range st.Workflows {
+		if f.Fixes == nil {
+			break
+		}
+		if w.Fix == nil || fixInFile[strings.ToLower(w.Name)] {
+			continue
+		}
+		if !opt.Prune {
+			keep("fix", w.Name)
+			continue
+		}
+		uuid := w.UUID
+		remove("fix", w.Name, func(s Services, _ *State) error {
+			_, err := s.Workflows.Delete("/v1/api/fix-workflows/" + url.PathEscape(uuid))
 			return err
 		})
 	}
@@ -322,7 +392,7 @@ func MakePlan(f *File, st *State, opt Options) (*Plan, error) {
 		return p, errors.New(strings.Join(errs, "\n"))
 	}
 	// Removals in reverse dependency order: alerts, reports and pages before what they show.
-	order := map[string]int{"alert": 0, "report": 0, "status page": 1, "heartbeat": 2, "monitor": 3}
+	order := map[string]int{"alert": 0, "fix": 0, "report": 0, "status page": 1, "heartbeat": 2, "monitor": 3}
 	sort.SliceStable(p.Changes, func(i, j int) bool {
 		a, b := p.Changes[i], p.Changes[j]
 		if a.step != b.step {
@@ -444,7 +514,7 @@ func Apply(s Services, f *File, st *State, p *Plan, opt Options, done func(Chang
 // Export writes the live workspace as a file. Defaults are left out, so the
 // file reads like one written by hand.
 func Export(st *State) *File {
-	f := &File{Version: Version, Monitors: []Monitor{}, Heartbeats: []Heartbeat{}, StatusPages: []StatusPage{}, Alerts: []Alert{}, Reports: []Report{}}
+	f := &File{Version: Version, Monitors: []Monitor{}, Heartbeats: []Heartbeat{}, StatusPages: []StatusPage{}, Alerts: []Alert{}, Reports: []Report{}, Fixes: []Fix{}}
 	all := st.allRegionNames()
 	for _, live := range st.Monitors {
 		t := typeName(live.TypeID)
@@ -481,8 +551,11 @@ func Export(st *State) *File {
 		f.StatusPages = append(f.StatusPages, exportPage(p, st))
 	}
 	for _, w := range st.Workflows {
-		if w.Alert != nil {
+		switch {
+		case w.Alert != nil:
 			f.Alerts = append(f.Alerts, exportAlert(w, st))
+		case w.Fix != nil:
+			f.Fixes = append(f.Fixes, exportFix(w, st))
 		}
 	}
 	for _, r := range st.Reports {

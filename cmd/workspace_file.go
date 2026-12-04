@@ -21,9 +21,10 @@ func newServices() workspace.Services {
 
 var exportCmd = &cobra.Command{
 	Use:   "export",
-	Short: "Write the workspace (monitors, cron jobs, status pages, alerts, reports) as a file",
+	Short: "Write the workspace (monitors, cron jobs, status pages, alerts, fixes, reports) as a file",
 	Long: `Write the workspace as a YAML file that plan and apply read: monitors,
-heartbeats (cron jobs), status pages, alerts and reports, by name, defaults
+heartbeats (cron jobs), status pages, alerts, fix workflows and reports, by
+name, defaults
 left out.
 
 Agent-managed monitors and workflows built in the workflow editor aren't
@@ -57,8 +58,8 @@ Examples:
 		if err := os.WriteFile(file, data, 0644); err != nil {
 			exitErr(fmt.Errorf("write file: %w", err))
 		}
-		fmt.Printf("Exported %s to %s: %d monitors, %d heartbeats, %d status pages, %d alerts, %d reports\n",
-			st.Workspace, file, len(f.Monitors), len(f.Heartbeats), len(f.StatusPages), len(f.Alerts), len(f.Reports))
+		fmt.Printf("Exported %s to %s: %d monitors, %d heartbeats, %d status pages, %d alerts, %d fixes, %d reports\n",
+			st.Workspace, file, len(f.Monitors), len(f.Heartbeats), len(f.StatusPages), len(f.Alerts), len(f.Fixes), len(f.Reports))
 	},
 }
 
@@ -127,7 +128,7 @@ var applyCmd = &cobra.Command{
 	Use:   "apply",
 	Short: "Make the workspace match a workspace file",
 	Long: `Make the changes plan shows: add and change monitors, heartbeats,
-status pages, alerts and reports so they match the file. Things the file
+status pages, alerts, fix workflows and reports so they match the file. Things the file
 doesn't have are kept unless --prune is given (the default report is always
 kept).
 
@@ -193,7 +194,7 @@ func init() {
 	exportCmd.Flags().StringP("file", "f", "", "Output file path (default: stdout)")
 	for _, c := range []*cobra.Command{planCmd, applyCmd} {
 		c.Flags().StringP("file", "f", "uptimy.yaml", "Workspace file, - for stdin")
-		c.Flags().Bool("prune", false, "Remove what the file doesn't have (monitors, heartbeats, status pages, alerts, reports)")
+		c.Flags().Bool("prune", false, "Remove what the file doesn't have (monitors, heartbeats, status pages, alerts, fixes, reports)")
 	}
 	applyCmd.Flags().BoolP("yes", "y", false, "Apply without asking")
 
