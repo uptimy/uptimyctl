@@ -40,6 +40,7 @@ type State struct {
 	Workflows     []liveWorkflow
 	Integrations  []integration
 	Reports       []liveReport
+	Schedules     []schedule
 
 	// Not in the file (defined in an Uptimy Agent, or a check type the file
 	// can't express); status pages and alerts can still name them.
@@ -144,6 +145,7 @@ type liveWorkflow struct {
 	Name    string     `json:"name"`
 	Enabled bool       `json:"enabled"`
 	Alert   *liveAlert `json:"alert"`
+	Fix     *liveFix   `json:"fix"`
 }
 
 type liveAlert struct {
@@ -171,6 +173,9 @@ var alertProviders = map[string]string{"slack": "Slack", "discord": "Discord", "
 // Label names an integration the way the app shows it: "Slack #ops (Acme)".
 func (i integration) Label() string {
 	p := alertProviders[i.Provider]
+	if i.Provider == "github" {
+		p = "GitHub"
+	}
 	if p == "" {
 		p = i.Provider
 	}
@@ -296,6 +301,12 @@ func Fetch(s Services) (*State, error) {
 		return nil, err
 	}
 	st.Integrations = integrations.Results
+
+	var schedules results[schedule]
+	if err := get(s.Workflows, "/v1/api/on-call", &schedules); err != nil {
+		return nil, err
+	}
+	st.Schedules = schedules.Results
 
 	var reports results[liveReport]
 	if err := get(s.Reports, "/v1/api/reports/definitions", &reports); err != nil {

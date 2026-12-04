@@ -94,7 +94,9 @@ func services() (Services, *fake, *fake, *fake) {
 		"GET /v1/api/workflows/": `{"results":[
 			{"uuid":"wf-default","name":"Default email alerts","enabled":true,"alert":null},
 			{"uuid":"wf-ops","name":"Prod to #ops","enabled":true,"alert":{"destination":{"type":"integration","integrationUuid":"int-1","provider":"slack"},"events":["opened","resolved"],"tagIds":[7],"severities":[],"sourceUuids":["app-web"]}},
-			{"uuid":"wf-old","name":"Old API alert","enabled":false,"alert":{"destination":{"type":"webhook","url":"https://hooks.acme.test/old"},"events":["opened","resolved"],"tagIds":[],"severities":[],"sourceUuids":["0a1b2c3d-0000-4000-8000-000000000001"]}}]}`,
+			{"uuid":"wf-old","name":"Old API alert","enabled":false,"alert":{"destination":{"type":"webhook","url":"https://hooks.acme.test/old"},"events":["opened","resolved"],"tagIds":[],"severities":[],"sourceUuids":["0a1b2c3d-0000-4000-8000-000000000001"]}},
+			{"uuid":"wf-fix","name":"Agent fixes prod","enabled":true,"alert":null,"fix":{"dispatch":{"type":"github","integrationUuid":"int-2"},"page":{"type":"onCall","onCallScheduleUuid":"oc-1"},"notFixedMinutes":30,"maxFixAttempts":3,"tagIds":[7],"severities":[],"sourceUuids":[]}}]}`,
+		"GET /v1/api/on-call":       `{"results":[{"uuid":"oc-1","name":"Primary"},{"uuid":"oc-2","name":"Backend"}]}`,
 		"GET /v1/api/integrations/": `{"results":[{"uuid":"int-1","provider":"slack","name":"Acme","config":{"channelName":"ops"}},{"uuid":"int-2","provider":"github","name":"acme/app","config":{}}]}`,
 	}}
 	reports := &fake{responses: map[string]string{
@@ -574,5 +576,113 @@ func TestHTTPStepsInFile(t *testing.T) {
 	}
 	if e := shorthand("http", got); e.Target != "" || e.Config == nil {
 		t.Errorf("a chain is exported as config: %+v", e)
+	}
+}
+
+func fixNamed(f *File, name string) *Fix {
+	for i := range f.Fixes {
+		if f.Fixes[i].Name == name {
+			return &f.Fixes[i]
+		}
+	}
+	panic("no fix " + name)
+}
+
+func TestFixesExportPlanAndApply(t *testing.T) {
+	f, st, s, _, _, _ := roundTrip(t)
+	x := fixNamed(f, "Agent fixes prod")
+	if x.Agent.GitHub != "GitHub (acme/app)" || x.Page.OnCall != "Primary" || x.NotFixedMinutes != 0 || x.MaxFixAttempts != 0 || strings.Join(x.Tags, ",") != "prod" {
+		t.Fatalf("exported fix = %+v", x)
+	}
+	x.Page.OnCall = "Backend"
+	x.MaxFixAttempts = 5
+	f.Fixes = append(f.Fixes, Fix{Name: "Webhook agent", Agent: FixAgent{Webhook: "https://ci.acme.test/fix"}, Page: FixPage{Emails: []string{"dev@acme.test"}}, NotFixedMinutes: 15})
+
+	p, err := MakePlan(f, st, Options{Prune: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range p.Changes {
+		got = append(got, c.String())
+	}
+	want := []string{
+		`~ fix "Agent fixes prod": page on call in Backend; page after 5 fix attempts`,
+		`+ fix "Webhook agent": agent webhook https://ci.acme.test/fix; page dev@acme.test`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("changes:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// Fix workflows are neither alerts nor editor workflows.
+	if strings.Join(p.EditorWorkflows, ",") != "Default email alerts" {
+		t.Errorf("editor workflows = %v", p.EditorWorkflows)
+	}
+	if err := Apply(s, f, st, p, Options{Prune: true}, func(Change) {}); err != nil {
+		t.Fatal(err)
+	}
+	wf := s.Workflows.(*fake)
+	if strings.Join(wf.writes, ",") != "PUT /v1/api/fix-workflows/wf-fix,POST /v1/api/fix-workflows/" {
+		t.Errorf("writes = %v", wf.writes)
+	}
+	b := wf.bodies["PUT /v1/api/fix-workflows/wf-fix"].(map[string]any)
+	if b["dispatch"].(map[string]any)["integrationUuid"] != "int-2" || b["page"].(map[string]any)["onCallScheduleUuid"] != "oc-2" ||
+		b["maxFixAttempts"] != float64(5) || b["notFixedMinutes"] != float64(30) || b["tagIds"].([]any)[0] != float64(7) {
+		t.Errorf("update body = %v", b)
+	}
+	n := wf.bodies["POST /v1/api/fix-workflows/"].(map[string]any)
+	if n["dispatch"].(map[string]any)["url"] != "https://ci.acme.test/fix" || n["page"].(map[string]any)["type"] != "email" || n["notFixedMinutes"] != float64(15) || n["maxFixAttempts"] != float64(3) {
+		t.Errorf("create body = %v", n)
+	}
+}
+
+func TestFixesPruneAndLeaveAlone(t *testing.T) {
+	f, st, _, _, _, _ := roundTrip(t)
+	f.Fixes = nil
+	p, err := MakePlan(f, st, Options{Prune: true})
+	if err != nil || len(p.Changes) != 0 {
+		t.Fatalf("a file without fixes changes %v, %v", p.Changes, err)
+	}
+	f.Fixes = []Fix{}
+	p, err = MakePlan(f, st, Options{Prune: true})
+	if err != nil || len(p.Changes) != 1 || p.Changes[0].String() != `- fix "Agent fixes prod"` {
+		t.Fatalf("an empty fixes section prunes: %v, %v", p.Changes, err)
+	}
+}
+
+func TestFixesRefuseWhatTheyCantDo(t *testing.T) {
+	_, st, _, _, _, _ := roundTrip(t)
+	f := &File{Version: Version, Fixes: []Fix{
+		{Name: "Slack", Agent: FixAgent{GitHub: "Slack #ops (Acme)"}, Page: FixPage{OnCall: "Primary"}},
+		{Name: "Nobody", Agent: FixAgent{GitHub: "github"}, Page: FixPage{OnCall: "Weekend"}},
+		{Name: "Prod to #ops", Agent: FixAgent{GitHub: "github"}, Page: FixPage{OnCall: "Primary"}},
+		{Name: "Default email alerts", Agent: FixAgent{GitHub: "github"}, Page: FixPage{OnCall: "Primary"}},
+	}}
+	_, err := MakePlan(f, st, Options{})
+	for _, want := range []string{"isn't a GitHub integration", `no on-call schedule "Weekend"; the workspace has Primary, Backend`, "an alert has this name", "made in the workflow editor"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q missing from:\n%v", want, err)
+		}
+	}
+	st.Schedules = nil
+	_, err = MakePlan(&File{Version: Version, Fixes: []Fix{{Name: "x", Agent: FixAgent{GitHub: "github"}, Page: FixPage{OnCall: "Primary"}}}}, st, Options{})
+	if err == nil || !strings.Contains(err.Error(), "create one at https://app.upti.my/on-call") {
+		t.Errorf("no schedules: %v", err)
+	}
+
+	_, err = Parse([]byte(`version: 2
+alerts:
+  - name: a
+    to: { emails: [x@acme.test] }
+fixes:
+  - name: a
+    agent: { github: github, webhook: https://x.test }
+    page: {}
+    notFixedMinutes: 2
+    maxFixAttempts: 50
+`))
+	for _, want := range []string{"agent.github or agent.webhook", "page.onCall or page.emails", "notFixedMinutes must be 5 to 1440", "maxFixAttempts must be 1 to 20", `an alert and a fix are both named "a"`} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q missing from:\n%v", want, err)
+		}
 	}
 }

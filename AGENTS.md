@@ -41,7 +41,7 @@ UPTIMYCTL_API_KEY=upt_... uptimyctl export -f uptimy.yaml
 
 The way to set up a whole workspace: keep it in `uptimy.yaml` in the repo,
 change the file, show the plan, apply it. Monitors, heartbeats, status pages,
-alerts and reports are matched by name.
+alerts, fix workflows and reports are matched by name.
 
 ```bash
 uptimyctl export -f uptimy.yaml                    # Start from the live workspace
@@ -82,6 +82,11 @@ reports:
     sla: 99.5
     emails: [cto@globex.com]                       # emailed monthly on the 1st at 09:00
     brand: { name: Globex, color: "#0055ff" }
+fixes:
+  - name: Coding agent fixes prod                  # incidents go to the coding agent, which opens a PR
+    agent: { github: github }                      # a connected GitHub integration; or webhook: https://...
+    page: { onCall: Primary }                      # an on-call schedule; or emails: [...]
+    tags: [prod]                                   # pages after 30 min open or 3 fix attempts
 ```
 
 Defaults are left out: every region the plan allows, every 60s (ssl hourly),
@@ -90,8 +95,9 @@ Defaults are left out: every region the plan allows, every 60s (ssl hourly),
 demand when not. Things not in the file are kept unless `--prune` is given;
 agent-managed monitors and workflows made in the workflow editor are never
 touched, and the default report is never removed. A file with no `reports:`
-section (exported before reports were in it) leaves reports alone. Integrations (Slack and
-the like), report share links and logos are set up in the app.
+section (exported before reports were in it) leaves reports alone, and one with no
+`fixes:` section leaves fix workflows alone. Integrations (Slack, GitHub and
+the like), on-call schedules, report share links and logos are set up in the app.
 
 ## Configuring Monitoring Command by Command
 
@@ -163,6 +169,21 @@ uptimyctl verify --monitors tag:<tag> -o json
 - It runs the monitors' checks now from every region and waits (up to `--within`, default 5m). Exit 0 = every region passed; exit 1 = a region failed or didn't report.
 - On failure read each region's `error` and `statusCode`, fix or roll back, deploy again and verify again.
 - Cron monitors and Agent-run monitors are listed under `skipped`; they aren't checked.
+
+## Letting a Coding Agent Fix Incidents
+
+A fix workflow hands each new incident to a coding agent with a prompt:
+investigate read-only, open a pull request with the fix, never merge or
+deploy. A person is paged when the incident is still open after
+`notFixedMinutes` (30) or after `maxFixAttempts` (3) fix attempts, which are
+deploys recorded with `uptimyctl deploy` while it was open. Add it with
+`fixes:` in `uptimy.yaml` (above) or the MCP tool `add_fix_workflow`.
+
+Some steps only the person can take. Ask them, don't work around them:
+
+- **Connect GitHub** under Settings → Integrations (https://app.upti.my/workspaces/settings/?tab=integrations), for the repository the agent works in. Fix workflows open issues there, labelled `uptimy` and `ai-fix`; they assign them to their agent or set it to watch the label.
+- **Create an on-call schedule** at https://app.upti.my/on-call, or page emails instead.
+- **Create an API key for CI** under Settings → API Keys (https://app.upti.my/workspaces/settings/?tab=api_keys) and store it as a CI secret (`UPTIMYCTL_API_KEY`) for `deploy` and `verify`. Never put the key from `uptimyctl auth login` in CI: it's the person's own key and expires after 90 days.
 
 ## Communicating Incidents
 

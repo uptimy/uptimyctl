@@ -32,6 +32,8 @@ type File struct {
 	Alerts      []Alert      `yaml:"alerts,omitempty" json:"alerts,omitempty"`
 	// Left out, reports are left as they are, even with --prune.
 	Reports []Report `yaml:"reports,omitempty" json:"reports,omitempty"`
+	// Left out, fix workflows are left as they are, even with --prune.
+	Fixes []Fix `yaml:"fixes,omitempty" json:"fixes,omitempty"`
 }
 
 // Monitor is a website/API check. The simple types take a target; any type
@@ -120,6 +122,41 @@ type AlertTo struct {
 	Integration string   `yaml:"integration,omitempty" json:"integration,omitempty"`
 	Emails      []string `yaml:"emails,omitempty" json:"emails,omitempty"`
 	Webhook     string   `yaml:"webhook,omitempty" json:"webhook,omitempty"`
+}
+
+// Fix hands new incidents to a coding agent, which opens a pull request
+// with the fix, and pages a person when the agent doesn't fix them. GitHub
+// and on-call schedules are set up in the Uptimy app; the file names them.
+type Fix struct {
+	Name  string   `yaml:"name" json:"name"`
+	Agent FixAgent `yaml:"agent" json:"agent"`
+	Page  FixPage  `yaml:"page" json:"page"`
+	// Page when an incident is still open this long after it opened. Default 30.
+	NotFixedMinutes int `yaml:"notFixedMinutes,omitempty" json:"notFixedMinutes,omitempty"`
+	// Page when it's still open after this many fix attempts: deploys
+	// recorded with `uptimyctl deploy` while it was open. Default 3.
+	MaxFixAttempts int `yaml:"maxFixAttempts,omitempty" json:"maxFixAttempts,omitempty"`
+	// Scope, as for alerts.
+	Tags       []string `yaml:"tags,omitempty" json:"tags,omitempty"`
+	Severities []string `yaml:"severities,omitempty" json:"severities,omitempty"`
+	Monitors   []string `yaml:"monitors,omitempty" json:"monitors,omitempty"`
+	Paused     bool     `yaml:"paused,omitempty" json:"paused,omitempty"`
+}
+
+// FixAgent is where the fix prompt goes: exactly one.
+type FixAgent struct {
+	// Open an issue (labels uptimy, ai-fix) in this connected GitHub
+	// integration: its label, name, UUID, or "github" when there's one.
+	GitHub string `yaml:"github,omitempty" json:"github,omitempty"`
+	// Or POST the prompt to this URL, e.g. a job that runs the agent.
+	Webhook string `yaml:"webhook,omitempty" json:"webhook,omitempty"`
+}
+
+// FixPage is who is paged: exactly one.
+type FixPage struct {
+	// Whoever is on call in this schedule (its name).
+	OnCall string   `yaml:"onCall,omitempty" json:"onCall,omitempty"`
+	Emails []string `yaml:"emails,omitempty" json:"emails,omitempty"`
 }
 
 // Report is an uptime report: availability against an SLA target, read any
@@ -271,6 +308,41 @@ func (f *File) validate() error {
 		errs = append(errs, validateReport(r)...)
 	}
 	unique("report", names)
+
+	names = names[:0]
+	for _, x := range f.Fixes {
+		names = append(names, x.Name)
+		if (x.Agent.GitHub != "") == (x.Agent.Webhook != "") {
+			add("fix %q: give exactly one of agent.github or agent.webhook", x.Name)
+		}
+		if (x.Page.OnCall != "") == (len(x.Page.Emails) > 0) {
+			add("fix %q: give exactly one of page.onCall or page.emails", x.Name)
+		}
+		if x.NotFixedMinutes != 0 && (x.NotFixedMinutes < 5 || x.NotFixedMinutes > 1440) {
+			add("fix %q: notFixedMinutes must be 5 to 1440", x.Name)
+		}
+		if x.MaxFixAttempts != 0 && (x.MaxFixAttempts < 1 || x.MaxFixAttempts > 20) {
+			add("fix %q: maxFixAttempts must be 1 to 20", x.Name)
+		}
+		for _, s := range x.Severities {
+			switch s {
+			case "critical", "high", "medium", "low":
+			default:
+				add("fix %q: severity %q: use critical, high, medium or low", x.Name, s)
+			}
+		}
+	}
+	unique("fix", names)
+	// Alerts and fixes are both workflows, which names identify.
+	alertNames := map[string]bool{}
+	for _, a := range f.Alerts {
+		alertNames[strings.ToLower(a.Name)] = true
+	}
+	for _, x := range f.Fixes {
+		if alertNames[strings.ToLower(x.Name)] {
+			add("an alert and a fix are both named %q: workflow names identify them", x.Name)
+		}
+	}
 
 	if len(errs) > 0 {
 		return errors.New(strings.Join(errs, "\n"))
