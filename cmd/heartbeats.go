@@ -238,11 +238,17 @@ Examples:
   uptimyctl heartbeats create --name "Nightly backup" --interval 24h --grace 30m
   uptimyctl heartbeats create --name "Report" --cron "0 9 * * 1-5" --timezone Europe/Berlin
   uptimyctl heartbeats create --name "Deploy" --no-schedule
+  uptimyctl heartbeats create --name "Agent run" --no-schedule --check-exit-code
   uptimyctl heartbeats create --name "Queue worker" --interval 1m --grace 30s -o json
   uptimyctl heartbeats create -f heartbeat.json -o json
 
 Then call the ping URL at the end of every run:
-  curl -fsS https://ping.upti.my/<id>`,
+  curl -fsS https://ping.upti.my/<id>
+
+--check-exit-code is for jobs run with 'uptimyctl heartbeats run': a run fails
+unless its check-in reports exit_code 0. It adds that rule to every step (one
+step, "run", when the heartbeat has none), so a plain check-in without an
+exit code fails too.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		var body map[string]interface{}
 		if file, _ := cmd.Flags().GetString("file"); file != "" {
@@ -268,6 +274,9 @@ Then call the ping URL at the end of every run:
 		if ref, _ := cmd.Flags().GetString("client-ref"); ref != "" {
 			body["clientRef"] = ref
 		}
+		if check, _ := cmd.Flags().GetBool("check-exit-code"); check {
+			addExitCodeRule(body)
+		}
 
 		raw, err := newHeartbeatsClient().Post("/v1/api/heartbeat-monitors/", body)
 		if err != nil {
@@ -276,6 +285,40 @@ Then call the ping URL at the end of every run:
 		data, _ := client.ParseDataField(raw)
 		printHeartbeat("created", data)
 	},
+}
+
+// exitCodeField is the query parameter 'heartbeats run' reports the
+// command's exit code in.
+const exitCodeField = "exit_code"
+
+// addExitCodeRule makes every step of a heartbeat spec require exit_code 0,
+// giving a heartbeat without steps a single one: a heartbeat's rules live on
+// its steps, and a check-in without a step key completes the current one.
+func addExitCodeRule(body map[string]interface{}) {
+	steps, _ := body["steps"].([]interface{})
+	if len(steps) == 0 {
+		steps = []interface{}{map[string]interface{}{"key": "run", "name": "Run", "position": 0, "required": true}}
+	}
+	for _, s := range steps {
+		step, ok := s.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		rules, _ := step["rules"].([]interface{})
+		has := false
+		for _, r := range rules {
+			if rule, ok := r.(map[string]interface{}); ok && rule["field"] == exitCodeField {
+				has = true
+			}
+		}
+		if !has {
+			step["rules"] = append(rules, map[string]interface{}{
+				"source": "query", "field": exitCodeField, "label": "Exit code is 0",
+				"operator": "equals", "expectedValue": "0", "required": true, "position": len(rules),
+			})
+		}
+	}
+	body["steps"] = steps
 }
 
 // applyHeartbeatFlags sets body fields from the flags the user passed. With
@@ -462,6 +505,7 @@ func init() {
 	heartbeatsCreateCmd.Flags().StringP("file", "f", "", "Full JSON spec (path, or - for stdin); flags override its fields")
 	heartbeatsCreateCmd.Flags().String("client-ref", "", "Idempotency key: reuse the heartbeat created earlier with this ref")
 
+	heartbeatsCreateCmd.Flags().Bool("check-exit-code", false, "Fail a run unless its check-in reports exit_code 0 (for 'heartbeats run')")
 	heartbeatsCmd.AddCommand(heartbeatsListCmd)
 	heartbeatsCmd.AddCommand(heartbeatsGetCmd)
 	heartbeatsCmd.AddCommand(heartbeatsCreateCmd)

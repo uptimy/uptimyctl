@@ -124,6 +124,10 @@ uptimyctl heartbeats create --name "Nightly backup" --interval 24h --grace 30m \
 # 2. The job calls its ping URL at the end of every successful run (no API key)
 curl -fsS https://ping.upti.my/<publicId>
 
+#    Or wrap the job: it checks in with ?exit_code=N and exits with the job's
+#    code. Create the heartbeat with --check-exit-code so non-zero fails the run.
+uptimyctl heartbeats run https://ping.upti.my/<publicId> -- ./backup.sh
+
 # 3. Verify, and pause during planned downtime
 uptimyctl heartbeats ping <uuid> -o json
 uptimyctl heartbeats pause <uuid> -o json && uptimyctl heartbeats resume <uuid> -o json
@@ -132,6 +136,7 @@ uptimyctl heartbeats pause <uuid> -o json && uptimyctl heartbeats resume <uuid> 
 Notes:
 
 - `heartbeats update` is partial: it keeps steps and every field you don't pass.
+- To watch an agent pipeline, create one heartbeat with `--no-schedule --max-run 1h --check-exit-code` and a step per stage (`-f` spec; the flag adds the exit-code rule to every step), then run each stage as `uptimyctl heartbeats run <ping URL> --step <key> -- <command>`. A failed stage marks the run failed; a pipeline that stops there fails it at `--max-run`.
 - Uptimy Agent keys (scope `agent`) only see heartbeats they created; use a regular key for the CLI.
 
 ## Recording Deploys
