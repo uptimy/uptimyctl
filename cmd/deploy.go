@@ -25,6 +25,11 @@ one of the deploy's monitors within the hour after it is linked to it: the
 incident, its alerts ({{event.deploy.*}}) and the "Investigate with AI" prompt
 then name the deploy.
 
+A failed deploy opens an incident for its service (one per service: retries
+repeat on it), with --reason as its error, so whoever shipped it hears even
+when the deploy ran after they left. The next successful deploy of the
+service resolves it. It isn't an outage: the previous version kept serving.
+
 Railway, Render and Vercel deploys of imported services are recorded on their
 own; use this for everything else.
 
@@ -34,7 +39,7 @@ Examples:
 
   # Around the deploy, so one still running counts too
   DEPLOY=$(uptimyctl deploy start --service checkout-api --url "$PR_URL" --monitors tag:checkout)
-  ./deploy.sh && uptimyctl deploy finish "$DEPLOY" || uptimyctl deploy finish "$DEPLOY" --status failed`,
+  ./deploy.sh && uptimyctl deploy finish "$DEPLOY" || uptimyctl deploy finish "$DEPLOY" --status failed --reason "deploy.sh exited $?"`,
 }
 
 var deployStartCmd = &cobra.Command{
@@ -57,9 +62,13 @@ it, the deploy covers every monitor in the workspace.`,
 		author, _ := cmd.Flags().GetString("author")
 		status, _ := cmd.Flags().GetString("status")
 		refs, _ := cmd.Flags().GetStringSlice("monitors")
+		reason, _ := cmd.Flags().GetString("reason")
 
 		if strings.TrimSpace(service) == "" {
 			exitErr(fmt.Errorf("--service is required"))
+		}
+		if reason != "" && status != "failed" {
+			exitErr(fmt.Errorf("--reason is only for --status failed"))
 		}
 		if status != "started" && status != "succeeded" && status != "failed" {
 			exitErr(fmt.Errorf("--status must be started, succeeded or failed"))
@@ -83,6 +92,9 @@ it, the deploy covers every monitor in the workspace.`,
 		}
 		if author != "" {
 			body["author"] = author
+		}
+		if reason != "" {
+			body["reason"] = reason
 		}
 		if len(refs) > 0 {
 			monitors, err := resolveDeployMonitors(refs)
@@ -118,15 +130,25 @@ it, the deploy covers every monitor in the workspace.`,
 var deployFinishCmd = &cobra.Command{
 	Use:   "finish <uuid>",
 	Short: "Mark a deploy succeeded or failed",
-	Long: `Mark a deploy succeeded (the default) or failed. A failed deploy left the
-previous version serving, so incidents are never linked to it.`,
+	Long: `Mark a deploy succeeded (the default) or failed. A failed deploy opens an
+incident for its service with --reason as its error (the next successful
+deploy resolves it); monitors' incidents are never linked to it, since the
+previous version kept serving.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		status, _ := cmd.Flags().GetString("status")
+		reason, _ := cmd.Flags().GetString("reason")
 		if status != "succeeded" && status != "failed" {
 			exitErr(fmt.Errorf("--status must be succeeded or failed"))
 		}
-		raw, err := newIncidentsClient().Patch("/v1/api/deploys/"+url.PathEscape(args[0]), map[string]interface{}{"status": status})
+		if reason != "" && status != "failed" {
+			exitErr(fmt.Errorf("--reason is only for --status failed"))
+		}
+		body := map[string]interface{}{"status": status}
+		if reason != "" {
+			body["reason"] = reason
+		}
+		raw, err := newIncidentsClient().Patch("/v1/api/deploys/"+url.PathEscape(args[0]), body)
 		if err != nil {
 			exitErr(err)
 		}
@@ -378,7 +400,9 @@ func init() {
 	deployStartCmd.Flags().String("status", "started", "started, or succeeded/failed to record a finished deploy in one call")
 	deployStartCmd.Flags().StringSlice("monitors", nil, "tag:<name>, monitor name or uuid; repeat or comma-separate (default: every monitor)")
 
+	deployStartCmd.Flags().String("reason", "", "Why it failed (with --status failed), e.g. the CI error; shown on the incident")
 	deployFinishCmd.Flags().String("status", "succeeded", "succeeded or failed")
+	deployFinishCmd.Flags().String("reason", "", "Why it failed (with --status failed), e.g. the CI error; shown on the incident")
 
 	deployListCmd.Flags().String("monitor", "", "Only deploys covering this monitor (name or uuid)")
 	deployListCmd.Flags().String("since", "", "Only deploys started at or after this ISO 8601 time")

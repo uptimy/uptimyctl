@@ -145,7 +145,8 @@ uptimyctl deploy start --service <service> --author <your agent name> --url <PR 
 
 - Name yourself in `--author` (claude-code, codex, ...); people and agents see it on the incident.
 - Pass `--monitors` (a tag is easiest); without it every monitor's next incident is linked to this deploy.
-- For long deploys, `deploy start` before and `deploy finish <uuid> [--status failed]` after.
+- For long deploys, `deploy start` before and `deploy finish <uuid> [--status failed --reason "<error>"]` after.
+- A failed deploy opens an incident for the service (source `deploy.failed`) with the reason; the next successful deploy resolves it. When you're handed one, read the reason and the linked deploy, fix it, and ship again.
 - `incidents get <uuid> -o json` returns the linked deploy as `deploy`.
 
 ## Communicating Incidents

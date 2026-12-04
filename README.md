@@ -224,12 +224,12 @@ uptimyctl deploy start --service checkout-api --monitors tag:checkout --status s
 
 # Around the deploy (prints the uuid only, for scripts)
 DEPLOY=$(uptimyctl deploy start --service checkout-api --url "$PR_URL" --author claude-code --monitors tag:checkout)
-uptimyctl deploy finish "$DEPLOY"                  # or --status failed
+uptimyctl deploy finish "$DEPLOY"                  # or --status failed --reason "<CI error>"
 
 uptimyctl deploy list --monitor "Checkout API"
 ```
 
-`--version` defaults to the current git commit and `--author` to `$UPTIMY_DEPLOY_AUTHOR`, then the commit author. `--monitors` takes `tag:<name>`, monitor or cron monitor names and uuids; without it the deploy covers every monitor in the workspace. A failed deploy is never linked to an incident.
+`--version` defaults to the current git commit and `--author` to `$UPTIMY_DEPLOY_AUTHOR`, then the commit author. `--monitors` takes `tag:<name>`, monitor or cron monitor names and uuids; without it the deploy covers every monitor in the workspace. A failed deploy opens an incident for its service, with `--reason` as its error, so whoever shipped it hears about it; retries repeat on that incident and the next successful deploy of the service resolves it. It isn't counted as downtime, and monitors' incidents are never linked to a failed deploy.
 
 ### Maintenances
 
