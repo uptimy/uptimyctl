@@ -214,6 +214,23 @@ uptimyctl incidents post-mortem <uuid> -f post-mortem.md
 
 Incident statuses: `Created`, `Acknowledged`, `Investigating`, `Identified`, `Monitoring`, `Resolved`. An incident is visible on a status page once published to it; individual updates appear publicly only when posted with `--public=true` (the default).
 
+### Deploys
+
+Record a deploy when your pipeline ships a change. An incident that opens on one of its monitors within the hour after it is linked to it, and its alerts and "Investigate with AI" prompt name the deploy. Railway, Render and Vercel deploys of imported services are recorded on their own.
+
+```bash
+# One call after the deploy finished
+uptimyctl deploy start --service checkout-api --monitors tag:checkout --status succeeded
+
+# Around the deploy (prints the uuid only, for scripts)
+DEPLOY=$(uptimyctl deploy start --service checkout-api --url "$PR_URL" --author claude-code --monitors tag:checkout)
+uptimyctl deploy finish "$DEPLOY"                  # or --status failed
+
+uptimyctl deploy list --monitor "Checkout API"
+```
+
+`--version` defaults to the current git commit and `--author` to `$UPTIMY_DEPLOY_AUTHOR`, then the commit author. `--monitors` takes `tag:<name>`, monitor or cron monitor names and uuids; without it the deploy covers every monitor in the workspace. A failed deploy is never linked to an incident.
+
 ### Maintenances
 
 ```bash

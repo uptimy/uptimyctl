@@ -134,6 +134,20 @@ Notes:
 - `heartbeats update` is partial: it keeps steps and every field you don't pass.
 - Uptimy Agent keys (scope `agent`) only see heartbeats they created; use a regular key for the CLI.
 
+## Recording Deploys
+
+When you ship a change, record it so an incident that follows names the change that likely caused it:
+
+```bash
+uptimyctl deploy start --service <service> --author <your agent name> --url <PR url> \
+  --monitors tag:<tag> --status succeeded -o json
+```
+
+- Name yourself in `--author` (claude-code, codex, ...); people and agents see it on the incident.
+- Pass `--monitors` (a tag is easiest); without it every monitor's next incident is linked to this deploy.
+- For long deploys, `deploy start` before and `deploy finish <uuid> [--status failed]` after.
+- `incidents get <uuid> -o json` returns the linked deploy as `deploy`.
+
 ## Communicating Incidents
 
 A typical agent flow when something breaks:
