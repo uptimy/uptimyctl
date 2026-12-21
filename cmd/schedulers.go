@@ -2,11 +2,30 @@ package cmd
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/spf13/cobra"
 	"github.com/uptimy/uptimyctl/internal/client"
 	"github.com/uptimy/uptimyctl/internal/output"
 )
+
+// regionList is the workspace's regions: where new checks run by default, and
+// on a plan limited to one region (Free), the ones they can run from instead.
+type regionList struct {
+	Defaults     []map[string]interface{} `json:"results"`
+	Alternatives []map[string]interface{} `json:"alternativeSchedulers"`
+}
+
+func parseRegions(raw []byte) (regionList, error) {
+	var list regionList
+	data, err := client.ParseDataField(raw)
+	if err != nil {
+		return list, err
+	}
+	return list, json.Unmarshal(data, &list)
+}
+
+func (l regionList) all() []map[string]interface{} { return slices.Concat(l.Defaults, l.Alternatives) }
 
 var schedulersCmd = &cobra.Command{
 	Use:     "schedulers",
@@ -29,29 +48,20 @@ var schedulersListCmd = &cobra.Command{
 			return
 		}
 
-		results, err := client.ParseResultsField(raw)
+		regions, err := parseRegions(raw)
 		if err != nil {
 			exitErr(err)
 		}
 
-		var schedulers []map[string]interface{}
-		if err := json.Unmarshal(results, &schedulers); err != nil {
-			exitErr(err)
-		}
-
-		rows := make([][]string, 0, len(schedulers))
-		for _, s := range schedulers {
-			premium := "No"
-			if b, ok := s["premium"].(bool); ok && b {
-				premium = "Yes"
+		rows := make([][]string, 0, len(regions.all()))
+		for i, s := range regions.all() {
+			isDefault := "Yes"
+			if i >= len(regions.Defaults) {
+				isDefault = "No"
 			}
-			rows = append(rows, []string{
-				str(s["uuid"]),
-				str(s["name"]),
-				premium,
-			})
+			rows = append(rows, []string{str(s["uuid"]), str(s["name"]), isDefault})
 		}
-		output.PrintTable([]string{"UUID", "Name", "Premium"}, rows)
+		output.PrintTable([]string{"UUID", "Name", "Default"}, rows)
 	},
 }
 

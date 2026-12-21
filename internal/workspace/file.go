@@ -56,7 +56,8 @@ type Monitor struct {
 	Interval int `yaml:"interval,omitempty" json:"interval,omitempty"`
 	// Seconds. Default 30.
 	Timeout int `yaml:"timeout,omitempty" json:"timeout,omitempty"`
-	// Region names. Default: every region the plan allows.
+	// Region names. Default: every region, or the default one on Free, where a
+	// monitor can name one.
 	Regions []string `yaml:"regions,omitempty" json:"regions,omitempty"`
 	Tags    []string `yaml:"tags,omitempty" json:"tags,omitempty"`
 	Paused  bool     `yaml:"paused,omitempty" json:"paused,omitempty"`

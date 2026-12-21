@@ -375,7 +375,7 @@ uptimyctl reports get --from 2026-09-01 --to 2026-09-15 --csv days > days.csv
 ### Schedulers (Regions)
 
 ```bash
-uptimyctl schedulers list
+uptimyctl schedulers list                        # Default = where new checks run
 uptimyctl regions list                           # alias
 uptimyctl schedulers get <uuid>
 ```

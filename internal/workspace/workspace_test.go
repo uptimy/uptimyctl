@@ -326,6 +326,58 @@ func TestPlanRefusesWhatItCantDo(t *testing.T) {
 	}
 }
 
+// Free: monitors run from the default region, or from another one instead.
+func TestOneRegionPlan(t *testing.T) {
+	s, api, _, _ := services()
+	api.responses["GET /v1/api/schedulers/"] = `{"results":[{"uuid":"s-fra","name":"🇩🇪 Frankfurt"},{"uuid":"s-office","name":"Office","workspaceId":7}],
+		"alternativeSchedulers":[{"uuid":"s-sin","name":"🇸🇬 Singapore"}]}`
+	st, err := Fetch(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A monitor in the default region needs no regions in the file; one that
+	// picked another region names it.
+	for i := range st.Monitors {
+		m := &st.Monitors[i]
+		switch m.name() {
+		case "Website":
+			m.Schedulers = m.Schedulers[1:] // Singapore
+		case "API":
+			m.Schedulers[1].Name = "Office" // the defaults
+		}
+	}
+	f := Export(st)
+	if got := monitorNamed(f, "Website").Regions; strings.Join(got, ",") != "🇸🇬 Singapore" {
+		t.Errorf("picked region exported as %v", got)
+	}
+	if got := monitorNamed(f, "API").Regions; got != nil {
+		t.Errorf("default regions exported: %v", got)
+	}
+	regions := func(names ...string) (string, error) {
+		w, err := resolveMonitor(Monitor{Name: "New", Target: "new.acme.test", Regions: names}, st, nil)
+		return strings.Join(w.regionNames(), ","), err
+	}
+
+	for _, c := range []struct {
+		names []string
+		want  string
+	}{
+		{nil, "Office,🇩🇪 Frankfurt"},
+		{[]string{"Singapore"}, "🇸🇬 Singapore"},
+		{[]string{"singapore", "Office"}, "Office,🇸🇬 Singapore"},
+	} {
+		if got, err := regions(c.names...); err != nil || got != c.want {
+			t.Errorf("regions %v = %q, %v; want %q", c.names, got, err, c.want)
+		}
+	}
+	if _, err := regions("Frankfurt", "Singapore"); err == nil || !strings.Contains(err.Error(), "the plan checks from one region; pick one of: Office, 🇩🇪 Frankfurt, 🇸🇬 Singapore") {
+		t.Errorf("two regions: %v", err)
+	}
+	if _, err := regions("Mars"); err == nil || !strings.Contains(err.Error(), "Singapore") {
+		t.Errorf("unknown region should list the ones to pick from: %v", err)
+	}
+}
+
 func TestParseChecksTheFile(t *testing.T) {
 	_, err := Parse([]byte(`version: 2
 monitors:

@@ -32,15 +32,19 @@ type Services struct {
 type State struct {
 	Workspace     string
 	IntervalFloor int
-	Regions       []region
-	Tags          map[int]string
-	Monitors      []liveMonitor
-	Heartbeats    []liveHeartbeat
-	StatusPages   []livePage
-	Workflows     []liveWorkflow
-	Integrations  []integration
-	Reports       []liveReport
-	Schedules     []schedule
+	// Where a monitor runs when it names no regions.
+	Regions []region
+	// On a plan limited to one region (Free), the ones a monitor can run from
+	// instead. Empty on plans that check from several at once.
+	AlternativeRegions []region
+	Tags               map[int]string
+	Monitors           []liveMonitor
+	Heartbeats         []liveHeartbeat
+	StatusPages        []livePage
+	Workflows          []liveWorkflow
+	Integrations       []integration
+	Reports            []liveReport
+	Schedules          []schedule
 
 	// Not in the file (defined in an Uptimy Agent, or a check type the file
 	// can't express); status pages and alerts can still name them.
@@ -223,15 +227,15 @@ func Fetch(s Services) (*State, error) {
 	}
 	st.IntervalFloor = quota.HealthcheckFrequency
 
-	var regions results[map[string]any]
+	var regions struct {
+		Results      []map[string]any `json:"results"`
+		Alternatives []map[string]any `json:"alternativeSchedulers"`
+	}
 	if err := get(s.API, "/v1/api/schedulers/", &regions); err != nil {
 		return nil, err
 	}
-	for _, r := range regions.Results {
-		uuid, _ := r["uuid"].(string)
-		name, _ := r["name"].(string)
-		st.Regions = append(st.Regions, region{UUID: uuid, Name: name, raw: r})
-	}
+	st.Regions = toRegions(regions.Results)
+	st.AlternativeRegions = toRegions(regions.Alternatives)
 
 	var tags results[struct {
 		ID   int    `json:"id"`
@@ -369,11 +373,25 @@ func (st *State) subject(name string) (kind, uuid string, ok bool) {
 	return "", "", false
 }
 
+func toRegions(raw []map[string]any) []region {
+	out := make([]region, 0, len(raw))
+	for _, r := range raw {
+		uuid, _ := r["uuid"].(string)
+		name, _ := r["name"].(string)
+		out = append(out, region{UUID: uuid, Name: name, raw: r})
+	}
+	return out
+}
+
+// private reports whether the region is the workspace's own checker, which
+// doesn't count towards the plan's one region.
+func (r region) private() bool { return r.raw["workspaceId"] != nil }
+
 // regionByName matches a region name the way people write it: case and
 // leading flags don't matter.
 func (st *State) regionByName(name string) (region, bool) {
 	want := plainRegion(name)
-	for _, r := range st.Regions {
+	for _, r := range slices.Concat(st.Regions, st.AlternativeRegions) {
 		if r.UUID == name || plainRegion(r.Name) == want {
 			return r, true
 		}
@@ -395,9 +413,14 @@ func isUUID(s string) bool {
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-func (st *State) allRegionNames() []string {
-	out := make([]string, 0, len(st.Regions))
-	for _, r := range st.Regions {
+// pickableRegions are the names a monitor's regions can be chosen from.
+func (st *State) pickableRegions() string {
+	return strings.Join(sortedNames(slices.Concat(st.Regions, st.AlternativeRegions)), ", ")
+}
+
+func sortedNames(regions []region) []string {
+	out := make([]string, 0, len(regions))
+	for _, r := range regions {
 		out = append(out, r.Name)
 	}
 	sort.Strings(out)

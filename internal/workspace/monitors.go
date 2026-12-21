@@ -221,9 +221,20 @@ func resolveMonitor(m Monitor, st *State, live *liveMonitor) (monitorWant, error
 				r, ok = live.region(name)
 			}
 			if !ok {
-				return w, fmt.Errorf("no region %q; the plan allows: %s", name, strings.Join(st.allRegionNames(), ", "))
+				return w, fmt.Errorf("no region %q; pick from: %s", name, st.pickableRegions())
 			}
 			w.regions = append(w.regions, r)
+		}
+	}
+	if len(st.AlternativeRegions) > 0 {
+		public := 0
+		for _, r := range w.regions {
+			if !r.private() {
+				public++
+			}
+		}
+		if public > 1 {
+			return w, fmt.Errorf("the plan checks from one region; pick one of: %s", st.pickableRegions())
 		}
 	}
 	if len(w.regions) == 0 {
@@ -243,12 +254,14 @@ func (m liveMonitor) region(name string) (region, bool) {
 }
 
 func (w monitorWant) regionNames() []string {
-	out := make([]string, 0, len(w.regions))
-	for _, r := range w.regions {
-		out = append(out, r.Name)
+	return sortedNames(w.regions)
+}
+
+func (w monitorWant) regionCount() string {
+	if len(w.regions) == 1 {
+		return w.regions[0].Name
 	}
-	sort.Strings(out)
-	return out
+	return fmt.Sprintf("%d regions", len(w.regions))
 }
 
 func (w monitorWant) describe() string {
@@ -256,7 +269,7 @@ func (w monitorWant) describe() string {
 	if target == "" {
 		target = "custom config"
 	}
-	return fmt.Sprintf("%s %s, every %ds from %d regions", monitorType(w.Monitor), target, w.interval, len(w.regions))
+	return fmt.Sprintf("%s %s, every %ds from %s", monitorType(w.Monitor), target, w.interval, w.regionCount())
 }
 
 // monitorChanges compares one file monitor with the live one of that name
