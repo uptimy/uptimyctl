@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -223,7 +224,10 @@ func resolveMonitor(m Monitor, st *State, live *liveMonitor) (monitorWant, error
 			if !ok {
 				return w, fmt.Errorf("no region %q; pick from: %s", name, st.pickableRegions())
 			}
-			w.regions = append(w.regions, r)
+			// The same region named twice is one region.
+			if !slices.ContainsFunc(w.regions, func(have region) bool { return have.UUID == r.UUID }) {
+				w.regions = append(w.regions, r)
+			}
 		}
 	}
 	if len(st.AlternativeRegions) > 0 {

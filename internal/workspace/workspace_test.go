@@ -365,6 +365,7 @@ func TestOneRegionPlan(t *testing.T) {
 		{nil, "Office,🇩🇪 Frankfurt"},
 		{[]string{"Singapore"}, "🇸🇬 Singapore"},
 		{[]string{"singapore", "Office"}, "Office,🇸🇬 Singapore"},
+		{[]string{"Singapore", "singapore"}, "🇸🇬 Singapore"},
 	} {
 		if got, err := regions(c.names...); err != nil || got != c.want {
 			t.Errorf("regions %v = %q, %v; want %q", c.names, got, err, c.want)
