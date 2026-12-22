@@ -69,18 +69,12 @@ func regionNames() map[string]string {
 	if err != nil {
 		return names
 	}
-	results, err := client.ParseResultsField(raw)
+	regions, err := parseRegions(raw)
 	if err != nil {
 		return names
 	}
-	var schedulers []struct {
-		UUID string `json:"uuid"`
-		Name string `json:"name"`
-	}
-	if json.Unmarshal(results, &schedulers) == nil {
-		for _, s := range schedulers {
-			names[s.UUID] = s.Name
-		}
+	for _, s := range regions.all() {
+		names[str(s["uuid"])] = str(s["name"])
 	}
 	return names
 }

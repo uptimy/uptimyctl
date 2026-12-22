@@ -515,7 +515,7 @@ func Apply(s Services, f *File, st *State, p *Plan, opt Options, done func(Chang
 // file reads like one written by hand.
 func Export(st *State) *File {
 	f := &File{Version: Version, Monitors: []Monitor{}, Heartbeats: []Heartbeat{}, StatusPages: []StatusPage{}, Alerts: []Alert{}, Reports: []Report{}, Fixes: []Fix{}}
-	all := st.allRegionNames()
+	all := sortedNames(st.Regions)
 	for _, live := range st.Monitors {
 		t := typeName(live.TypeID)
 		m := shorthand(t, live.Config)

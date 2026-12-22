@@ -89,7 +89,8 @@ fixes:
     tags: [prod]                                   # pages after 30 min open or 3 fix attempts
 ```
 
-Defaults are left out: every region the plan allows, every 60s (ssl hourly),
+Defaults are left out: every region (on Free the default one; `regions: [Singapore]`
+picks another), every 60s (ssl hourly),
 30s timeout, opened and resolved incidents; reports at 99.9%, monthly on the
 1st at 09:00 in the default report's timezone when they have emails, read on
 demand when not. Things not in the file are kept unless `--prune` is given;
