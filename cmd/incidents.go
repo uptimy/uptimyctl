@@ -313,8 +313,8 @@ var incidentsResolveCmd = &cobra.Command{
 	Long: `Resolve an incident. With --message, a public update is posted first so
 status page followers see the resolution note.
 
-Note: only manually created incidents can be resolved this way; incidents
-opened automatically by monitoring resolve themselves.`,
+Note: only incidents created by hand or opened by Sentry can be resolved this
+way; incidents opened automatically by monitoring resolve themselves.`,
 	Args: cobra.ExactArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		c := newIncidentsClient()
