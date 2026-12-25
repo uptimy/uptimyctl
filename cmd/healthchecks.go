@@ -124,7 +124,7 @@ The spec matches the API's healthcheck payload:
   {
     "intervalSeconds": 60,
     "timeoutSeconds": 10,
-    "config": { "url": "https://example.com/health", "method": "GET" },
+    "config": { "uri": "https://example.com/health", "method": "GET" },
     "active": true,
     "healthcheckTypeId": 1,
     "schedulers": []
